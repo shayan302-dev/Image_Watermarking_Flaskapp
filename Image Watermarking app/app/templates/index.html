@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Image Watermark App</title>
+        <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+        <style>
+            body { background: #f7fafc; }
+            .card { box-shadow: 0 6px 18px rgba(22, 27, 34, 0.08); }
+            .preview-img { max-width: 100%; height: auto; border-radius: 6px; }
+            .small-muted { font-size: 0.9rem; color: #6c757d; }
+        </style>
+    </head>
+    <body>
+        <div class="container py-5">
+            <div class="row justify-content-center">
+                <div class="col-lg-8">
+                    <div class="card p-4">
+                        <div class="d-flex align-items-center mb-3">
+                            <h3 class="mb-0">Image Watermark App</h3>
+                            <span class="ms-auto small-muted">Upload image, optional logo, add text</span>
+                        </div>
+
+                        {% if message %}
+                            <div class="alert alert-info">{{ message }}</div>
+                        {% endif %}
+
+                        <form method="POST" enctype="multipart/form-data" id="watermarkForm">
+                            <div class="mb-3">
+                                <label class="form-label">Main Image</label>
+                                <input class="form-control" type="file" name="image" id="imageInput" accept="image/*" required>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label">Logo (optional)</label>
+                                <input class="form-control" type="file" name="logo" id="logoInput" accept="image/*">
+                                <div class="small-muted mt-1">PNG logos with transparency work best.</div>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label">Logo Opacity: <span id="logoOpacityLabel">80%</span></label>
+                                <input class="form-range" type="range" name="logo_opacity" id="logoOpacity" min="0" max="100" value="80">
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label">Watermark Text (optional)</label>
+                                <input class="form-control" type="text" name="text" placeholder="Enter watermark text">
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label">Text Opacity: <span id="textOpacityLabel">100%</span></label>
+                                <input class="form-range" type="range" name="text_opacity" id="textOpacity" min="0" max="100" value="100">
+                            </div>
+
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-primary" type="submit">Add Watermark</button>
+                                <button class="btn btn-outline-secondary" type="button" id="resetBtn">Reset</button>
+                            </div>
+                        </form>
+
+                        <hr>
+
+                        <div class="row">
+                            <div class="col-md-6">
+                                <h6>Preview</h6>
+                                <div class="border rounded p-2 bg-white">
+                                    <canvas id="previewCanvas" style="display:none; max-width:100%; height:auto; border-radius:6px"></canvas>
+                                    <img id="previewImage" class="preview-img" src="" alt="Preview" style="display:none">
+                                    <div id="previewPlaceholder" class="text-center text-muted py-5">No image selected</div>
+                                </div>
+                            </div>
+
+                            <div class="col-md-6">
+                                <h6>Result</h6>
+                                <div class="border rounded p-2 bg-white text-center">
+                                    {% if output_image %}
+                                        <img src="{{ url_for('static', filename=output_image) }}" class="preview-img mb-2">
+                                        <div class="d-flex justify-content-center gap-2">
+                                            <a class="btn btn-success" href="{{ url_for('static', filename=output_image) }}" download>Download</a>
+                                            <a class="btn btn-outline-primary" target="_blank" href="{{ url_for('static', filename=output_image) }}">Open in new tab</a>
+                                        </div>
+                                    {% else %}
+                                        <div class="text-muted py-5">No result yet. Submit the form to generate a watermarked image.</div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-3 small text-muted">Tip: For best quality use a large main image and a transparent PNG logo.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            const imageInput = document.getElementById('imageInput');
+            const previewImage = document.getElementById('previewImage');
+            const previewPlaceholder = document.getElementById('previewPlaceholder');
+            const resetBtn = document.getElementById('resetBtn');
+
+            // live preview rendering using canvas so we can composite logo + text with opacity
+            const previewCanvas = document.getElementById('previewCanvas');
+            const ctx = previewCanvas.getContext && previewCanvas.getContext('2d');
+            const logoInput = document.getElementById('logoInput');
+            const logoOpacity = document.getElementById('logoOpacity');
+            const textOpacity = document.getElementById('textOpacity');
+            const textInput = document.querySelector('input[name="text"]');
+
+            let baseImg = new Image();
+            let logoImg = new Image();
+
+            function showCanvas() {
+                previewCanvas.style.display = 'block';
+                previewImage.style.display = 'none';
+                previewPlaceholder.style.display = 'none';
+            }
+
+            function hideCanvas() {
+                previewCanvas.style.display = 'none';
+            }
+
+            function renderPreview() {
+                if (!ctx || !baseImg.src) return;
+
+                // set canvas to natural size for accurate drawing, style it responsively
+                previewCanvas.width = baseImg.naturalWidth;
+                previewCanvas.height = baseImg.naturalHeight;
+                previewCanvas.style.width = '100%';
+                previewCanvas.style.height = 'auto';
+
+                ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+                ctx.drawImage(baseImg, 0, 0, previewCanvas.width, previewCanvas.height);
+
+                // draw logo centered and scaled similar to server rules
+                if (logoImg.src) {
+                    const baseW = previewCanvas.width;
+                    const baseH = previewCanvas.height;
+                    const logoMaxW = baseW * 0.25;
+                    const logoMaxH = baseH * 0.25;
+                    const scale = Math.min(logoMaxW / logoImg.naturalWidth, logoMaxH / logoImg.naturalHeight, 1);
+                    const lw = Math.max(1, Math.floor(logoImg.naturalWidth * scale));
+                    const lh = Math.max(1, Math.floor(logoImg.naturalHeight * scale));
+                    const x = Math.floor((baseW - lw) / 2);
+                    const y = Math.floor((baseH - lh) / 2);
+
+                    ctx.save();
+                    ctx.globalAlpha = (parseFloat(logoOpacity.value) || 80) / 100;
+                    ctx.drawImage(logoImg, x, y, lw, lh);
+                    ctx.restore();
+                }
+
+                // draw text watermark bottom-right
+                const text = textInput.value || '';
+                if (text) {
+                    const baseW = previewCanvas.width;
+                    const baseH = previewCanvas.height;
+                    const fontSize = Math.max(16, Math.floor(baseW / 30));
+                    ctx.font = `${fontSize}px sans-serif`;
+                    const metrics = ctx.measureText(text);
+                    const textW = metrics.width;
+                    const textH = fontSize; // rough approximation
+                    const padding = Math.floor(baseW * 0.02);
+                    const x = Math.floor(baseW - textW - padding);
+                    const y = Math.floor(baseH - padding);
+
+                    // draw text with selected opacity (no background rectangle) but add stroke for contrast
+                    const textAlpha = (parseFloat(textOpacity.value) || 100) / 100;
+                    const strokeAlpha = 1.0; // solid stroke for visibility
+                    ctx.lineWidth = Math.max(1, Math.floor(fontSize / 20));
+                    ctx.strokeStyle = `rgba(0,0,0,${strokeAlpha})`;
+                    ctx.strokeText(text, x, y - Math.floor((textH - fontSize) / 2));
+                    ctx.fillStyle = `rgba(255,255,255,${textAlpha})`;
+                    ctx.fillText(text, x, y - Math.floor((textH - fontSize) / 2));
+                }
+            }
+
+            imageInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const url = URL.createObjectURL(file);
+                baseImg = new Image();
+                baseImg.onload = () => {
+                    showCanvas();
+                    renderPreview();
+                };
+                baseImg.src = url;
+            });
+
+            logoInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) {
+                    logoImg = new Image();
+                    renderPreview();
+                    return;
+                }
+                const url = URL.createObjectURL(file);
+                logoImg = new Image();
+                logoImg.onload = () => renderPreview();
+                logoImg.src = url;
+            });
+
+            // re-render when controls change
+            [logoOpacity, textOpacity, textInput].forEach(el => {
+                if (!el) return;
+                el.addEventListener('input', () => renderPreview());
+            });
+
+            resetBtn.addEventListener('click', () => {
+                document.getElementById('watermarkForm').reset();
+                previewImage.src = '';
+                previewImage.style.display = 'none';
+                previewPlaceholder.style.display = 'block';
+            });
+
+            // update opacity labels
+            const logoOpacityLabel = document.getElementById('logoOpacityLabel');
+            if (logoOpacity && logoOpacityLabel) {
+                logoOpacity.addEventListener('input', (e) => {
+                    logoOpacityLabel.textContent = `${e.target.value}%`;
+                });
+            }
+
+            const textOpacityLabel = document.getElementById('textOpacityLabel');
+            if (textOpacity && textOpacityLabel) {
+                textOpacity.addEventListener('input', (e) => {
+                    textOpacityLabel.textContent = `${e.target.value}%`;
+                });
+            }
+        </script>
+
+        <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    </body>
+</html>
